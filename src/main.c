@@ -35,7 +35,7 @@ struct config {
 	const char *monitor;
 	const char *font;
 	double wait, scale;
-	bool no_save, no_clipboard;
+	bool save, no_clipboard;
 	bool cursor, shadow, no_decoration;
 };
 
@@ -60,9 +60,9 @@ static void usage(FILE *out) {
 		"  all       Every monitor in one image\n"
 		"\n"
 		"Options:\n"
-		"  -d, --dir DIR        Save into DIR (default: <Pictures>/Screenshots)\n"
-		"  -f, --file FILE      Save to exactly this file instead\n"
-		"  -n, --no-save        Do not write a file\n"
+		"  -s, --save           Also save a file, into <Pictures>/Screenshots\n"
+		"  -d, --dir DIR        Also save a file, into DIR\n"
+		"  -f, --file FILE      Also save a file, to exactly FILE\n"
 		"  -c, --no-clipboard   Do not copy the image to the clipboard\n"
 		"  -m, --monitor NAME   Monitor to capture in monitor mode (e.g. DP-1)\n"
 		"  -p, --pointer        Include the mouse pointer\n"
@@ -77,7 +77,8 @@ static void usage(FILE *out) {
 		"In region mode: drag to select, hold Space to move the selection,\n"
 		"Escape or right click to cancel.\n"
 		"\n"
-		"The path of the saved file is printed on standard output.\n"
+		"The image goes to the clipboard. When a file is saved as well, its\n"
+		"path is printed on standard output.\n"
 		"Exit status: 0 captured, 1 error, 2 cancelled.\n",
 		out);
 }
@@ -283,7 +284,7 @@ static bool parse(int argc, char **argv, struct config *cfg, int *status) {
 	static const struct option options[] = {
 		{ "dir", required_argument, NULL, 'd' },
 		{ "file", required_argument, NULL, 'f' },
-		{ "no-save", no_argument, NULL, 'n' },
+		{ "save", no_argument, NULL, 's' },
 		{ "no-clipboard", no_argument, NULL, 'c' },
 		{ "monitor", required_argument, NULL, 'm' },
 		{ "pointer", no_argument, NULL, 'p' },
@@ -299,16 +300,18 @@ static bool parse(int argc, char **argv, struct config *cfg, int *status) {
 
 	int opt;
 
-	while ((opt = getopt_long(argc, argv, "d:f:ncm:pw:hV", options, NULL)) != -1) {
+	while ((opt = getopt_long(argc, argv, "sd:f:cm:pw:hV", options, NULL)) != -1) {
 		switch (opt) {
 		case 'd':
 			cfg->dir = optarg;
+			cfg->save = true;
 			break;
 		case 'f':
 			cfg->file = optarg;
+			cfg->save = true;
 			break;
-		case 'n':
-			cfg->no_save = true;
+		case 's':
+			cfg->save = true;
 			break;
 		case 'c':
 			cfg->no_clipboard = true;
@@ -374,6 +377,12 @@ static bool parse(int argc, char **argv, struct config *cfg, int *status) {
 	}
 
 	cfg->mode = argv[optind];
+
+	if (cfg->no_clipboard && !cfg->save) {
+		complain("--no-clipboard without --save, --dir or --file leaves nothing to do");
+		*status = EXIT_ERROR;
+		return false;
+	}
 
 	if (optind + 1 < argc) {
 		complain("unexpected argument \"%s\"", argv[optind + 1]);
@@ -451,7 +460,7 @@ int main(int argc, char **argv) {
 	image_free(img);
 	status = EXIT_OK;
 
-	if (!cfg.no_save) {
+	if (cfg.save) {
 		char *path = save(&cfg, png, png_len);
 
 		if (path) {

@@ -4,8 +4,9 @@ A screenshot tool for X11 that stays out of the way. It is made with XFCE in
 mind, and is the X11 sibling of [Jabo](../jabo), which does the same on KDE
 Plasma under Wayland.
 
-You press a key, you get a screenshot: saved to disk and copied to the clipboard.
-No window opens, nothing asks what to do next.
+You press a key, you get a screenshot on the clipboard, ready to paste.
+No window opens, nothing asks what to do next, and no file is left behind
+unless you ask for one.
 
 There are three modes, meant to be bound to keys:
 
@@ -130,9 +131,9 @@ run a command will do.
 ```
 getshot <mode> [options]
 
-  -d, --dir DIR        Save into DIR (default: <Pictures>/Screenshots)
-  -f, --file FILE      Save to exactly this file instead
-  -n, --no-save        Do not write a file
+  -s, --save           Also save a file, into <Pictures>/Screenshots
+  -d, --dir DIR        Also save a file, into DIR
+  -f, --file FILE      Also save a file, to exactly FILE
   -c, --no-clipboard   Do not copy the image to the clipboard
   -m, --monitor NAME   Monitor to capture in monitor mode (e.g. DP-1)
   -p, --pointer        Include the mouse pointer
@@ -143,6 +144,10 @@ getshot <mode> [options]
       --scale FACTOR   Region mode: size of the overlay (default: Xft.dpi / 96)
 ```
 
+By default nothing is written to disk: the image only goes to the clipboard.
+`--save`, `--dir` or `--file` adds a file; bind `getshot region --save` if
+you want one every time.
+
 Files are named `ss_20261214_1657.png` and are never overwritten; a second
 capture in the same minute becomes `ss_20261214_1657_2.png`.
 `<Pictures>` is your XDG pictures folder.
@@ -150,11 +155,11 @@ capture in the same minute becomes `ss_20261214_1657_2.png`.
 Monitor names are the ones `xrandr --listmonitors` shows. Asking for one that
 does not exist lists those that do.
 
-The path of the saved file is printed on standard output, so scripts can pick
+The path of a saved file is printed on standard output, so scripts can pick
 it up:
 
 ```sh
-file=$(getshot region) && some-uploader "$file"
+file=$(getshot region --save) && some-uploader "$file"
 ```
 
 Exit status is `0` after a capture, `1` on an error and `2` when a region
