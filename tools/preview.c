@@ -189,6 +189,17 @@ int main(int argc, char **argv) {
 	s.sel = (struct rect){ (int)(0.50 * w), (int)(0.50 * h), (int)(22 * scale), (int)(14 * scale) };
 	failed |= shoot(argv[1], "tiny", shot, backdrop, &s, NULL);
 
+	/* The size tab's fallbacks: no room above, then no room below either. */
+	s = base;
+	s.selecting = true;
+	s.sel = (struct rect){ (int)(0.20 * w), (int)(8 * scale), (int)(0.30 * w), (int)(0.40 * h) };
+	failed |= shoot(argv[1], "top", shot, backdrop, &s, NULL);
+
+	s = base;
+	s.selecting = true;
+	s.sel = (struct rect){ (int)(0.20 * w), (int)(8 * scale), (int)(0.30 * w), h - (int)(16 * scale) };
+	failed |= shoot(argv[1], "tall", shot, backdrop, &s, NULL);
+
 	/* Close-ups of the ornaments, where the detail can actually be judged. */
 	struct rect corner = { (int)(0.30 * w - 150 * scale), (int)(0.22 * h - 90 * scale),
 		(int)(420 * scale), (int)(240 * scale) };

@@ -216,11 +216,16 @@ static struct tab size_tab(cairo_t *cr, const struct render_state *s, char *text
 
 	/* Standing on the frame, flush with its left edge. When the selection
 	 * starts too close to the top of the screen for that, the tab hangs
-	 * inside the same corner instead. */
+	 * under the bottom left corner instead, and only when there is no room
+	 * there either does it go inside, in the top left corner. */
 	t.x = s->sel.x - lw;
 	t.y = s->sel.y - lw - t.h;
 
 	if (t.y < 0) {
+		t.y = s->sel.y + s->sel.h + lw;
+	}
+
+	if (t.y + t.h > s->height) {
 		t.y = s->sel.y - lw;
 	}
 

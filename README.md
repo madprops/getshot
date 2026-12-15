@@ -26,7 +26,8 @@ active (the desktop has the focus, say) it is the one the pointer is on.
 The only mode with an interface. The screen freezes and sinks into a cold,
 drained dark; whatever you drag over is lit back up in full colour inside a
 thin bone-white frame. A small tab standing on its top left corner shows the
-size in pixels.
+size in pixels. Against the top of the screen the tab hangs under the bottom
+left corner instead, and goes inside only when there is no room there either.
 
 | Input | Effect |
 | --- | --- |
