@@ -74,9 +74,11 @@ nix profile install .
 
 ## Installing anywhere else
 
-GetShot needs `libxcb` (with its `shm`, `randr`, `xfixes`, `composite` and
-`shape` parts, which normally come along), `xcb-util-cursor`, `cairo` and
-`libpng`, and is built with Meson:
+GetShot needs `libxcb` with its `shm`, `randr`, `xfixes`, `composite` and
+`shape` parts, `xcb-util-cursor`, `cairo` and `libpng`, and is built with
+Meson. On Debian and its relatives every one of those xcb parts is a separate
+`-dev` package, and Meson stops at the first one that is missing, so install
+the whole list in one go:
 
 ```sh
 # Debian, Ubuntu, Mint, Xubuntu:
