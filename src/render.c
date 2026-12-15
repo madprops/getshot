@@ -13,14 +13,6 @@
 #define EMBER 0.93, 0.30, 0.28
 #define INK 0.035, 0.028, 0.045
 
-static const char *const hint_parts[] = {
-	"DRAG TO SELECT",
-	"SPACE TO MOVE",
-	"ESC TO CANCEL",
-};
-
-#define HINT_COUNT ((int)(sizeof(hint_parts) / sizeof(hint_parts[0])))
-
 /* ------------------------------------------------------------------------
  * Backdrop
  * --------------------------------------------------------------------- */
@@ -298,13 +290,6 @@ static void plaque_bounds(struct rectlist *list, const struct render_state *s,
  * Hover: the reticle and its guides
  * --------------------------------------------------------------------- */
 
-static struct plaque hint_plaque(cairo_t *cr, const struct render_state *s) {
-	struct plaque p = plaque_measure(cr, s, hint_parts, HINT_COUNT, 10.0, 2.2);
-	p.x = floor((s->width - p.w) * 0.5);
-	p.y = floor(s->height - 64.0 * s->scale - p.h);
-	return p;
-}
-
 static void hover_draw(cairo_t *cr, const struct render_state *s) {
 	double u = s->scale, lw = line_width(s);
 	double off = fmod(lw, 2.0) > 0.5 ? 0.5 : 0.0;
@@ -346,21 +331,15 @@ static void hover_draw(cairo_t *cr, const struct render_state *s) {
 
 	cairo_set_source_rgb(cr, BLOOD);
 	cairo_fill(cr);
-
-	struct plaque p = hint_plaque(cr, s);
-	plaque_draw(cr, s, &p, hint_parts);
 }
 
-static void hover_bounds(cairo_t *cr, const struct render_state *s, struct rectlist *out) {
+static void hover_bounds(const struct render_state *s, struct rectlist *out) {
 	double lw = line_width(s), m = 24.0 * s->scale + 4.0;
 	double x = floor(s->hover_x), y = floor(s->hover_y);
 
 	add_rect(out, s, 0, y - lw - 1, s->width, 2 * lw + 3);
 	add_rect(out, s, x - lw - 1, 0, 2 * lw + 3, s->height);
 	add_rect(out, s, x - m, y - m, 2 * m, 2 * m);
-
-	struct plaque p = hint_plaque(cr, s);
-	plaque_bounds(out, s, &p);
 }
 
 /* ------------------------------------------------------------------------
@@ -378,15 +357,15 @@ static struct plaque size_plaque(cairo_t *cr, const struct render_state *s, char
 	struct plaque p = plaque_measure(cr, s, parts, 1, 12.5, 1.4);
 	double u = s->scale, room = 13.0 * u;
 
-	p.x = floor(s->sel.x + (s->sel.w - p.w) * 0.5);
-	p.y = s->sel.y + s->sel.h + room;
-
-	if (p.y + p.h > s->height - 6.0 * u) {
-		p.y = s->sel.y - room - p.h;
-	}
+	/* Above the top left corner, its left tip in line with the frame. When
+	 * the selection starts too close to the top of the screen for that, it
+	 * goes just inside the same corner instead. */
+	p.x = s->sel.x - line_width(s);
+	p.y = s->sel.y - room - p.h;
 
 	if (p.y < 6.0 * u) {
-		p.y = s->sel.y + s->sel.h - room - p.h;
+		p.x = s->sel.x + room;
+		p.y = s->sel.y + room;
 	}
 
 	double max_x = s->width - p.w - 8.0 * u;
@@ -497,7 +476,7 @@ void render_bounds(cairo_t *cr, const struct render_state *s, struct rectlist *o
 		selection_bounds(cr, s, out);
 	}
 	else if (s->hover) {
-		hover_bounds(cr, s, out);
+		hover_bounds(s, out);
 	}
 }
 

@@ -25,7 +25,8 @@ active (the desktop has the focus, say) it is the one the pointer is on.
 
 The only mode with an interface. The screen freezes and sinks into a cold,
 drained dark; whatever you drag over is lit back up in full colour inside a
-thin bone-white frame. A plaque under the frame shows the size in pixels.
+thin bone-white frame. A plaque above its top left corner shows the size in
+pixels.
 
 | Input | Effect |
 | --- | --- |
@@ -236,8 +237,8 @@ look, all of which lives in `src/render.c`:
 | `src/clipboard.c` | The background clipboard owner |
 | `tools/` | The overlay preview |
 
-`render.c`, the PNG encoder and the command line are Jabo's, unchanged in
-behaviour. Everything that talks to the display is new.
+The look in `render.c`, the PNG encoder and the command line started out as
+Jabo's. Everything that talks to the display is new.
 
 ## License
 
