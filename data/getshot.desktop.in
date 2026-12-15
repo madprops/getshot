@@ -1,0 +1,28 @@
+[Desktop Entry]
+Type=Application
+Name=GetShot
+GenericName=Screenshot Tool
+Comment=Capture a region, a window or a monitor
+Exec=@BINDIR@/getshot region
+Icon=camera-photo
+Terminal=false
+StartupNotify=false
+Categories=Utility;Graphics;
+Keywords=screenshot;capture;snip;
+Actions=region;window;monitor;all;
+
+[Desktop Action region]
+Name=Capture a Region
+Exec=@BINDIR@/getshot region
+
+[Desktop Action window]
+Name=Capture the Active Window
+Exec=@BINDIR@/getshot window
+
+[Desktop Action monitor]
+Name=Capture the Active Monitor
+Exec=@BINDIR@/getshot monitor
+
+[Desktop Action all]
+Name=Capture Every Monitor
+Exec=@BINDIR@/getshot all
