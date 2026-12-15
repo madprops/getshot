@@ -77,7 +77,7 @@ nix profile install .
 ## Installing anywhere else
 
 GetShot needs `libxcb` with its `shm`, `randr`, `xfixes`, `composite`,
-`shape` and `present` parts, `xcb-util-cursor`, `cairo` and `libpng`, and is built with
+`shape`, `present` and `xinput` parts, `xcb-util-cursor`, `cairo` and `libpng`, and is built with
 Meson. On Debian and its relatives every one of those xcb parts is a separate
 `-dev` package, and Meson stops at the first one that is missing, so install
 the whole list in one go:
@@ -86,8 +86,8 @@ the whole list in one go:
 # Debian, Ubuntu, Mint, Xubuntu:
 sudo apt install build-essential meson ninja-build pkg-config libxcb1-dev \
   libxcb-shm0-dev libxcb-randr0-dev libxcb-xfixes0-dev libxcb-composite0-dev \
-  libxcb-shape0-dev libxcb-present-dev libxcb-cursor-dev libcairo2-dev \
-  libpng-dev
+  libxcb-shape0-dev libxcb-present-dev libxcb-xinput-dev libxcb-cursor-dev \
+  libcairo2-dev libpng-dev
 
 meson setup build
 ninja -C build
@@ -173,14 +173,18 @@ selection was cancelled.
 ## Things X11 decides
 
 - **Open menus.** While a menu is open it holds the pointer and the keyboard,
-  so keyboard shortcuts do not fire, and region mode cannot take the pointer.
-  To capture a menu, start one of the other modes with a delay and open the
-  menu meanwhile: `getshot window --wait 3`.
+  so keyboard shortcuts do not fire. To capture a menu, start GetShot with a
+  delay and open the menu meanwhile: `getshot window --wait 3`.
 - **Games.** A game that keeps the mouse to itself (Quake 3, most first
-  person shooters) leaves region mode nothing to select with. It notices
-  before showing anything and exits with status `1`, leaving the screen
-  alone. `getshot window` and `getshot monitor` need no pointer and work
-  there.
+  person shooters) cannot be made to let go of it. Region mode then listens
+  to the raw movements of the mouse instead and follows the pointer from
+  those, so selecting works as usual. The game hides the mouse cursor; the
+  overlay's own reticle shows where you are. The keyboard is not taken from
+  the game either, since some full screen games minimise themselves when
+  that happens. The game therefore still receives the same movements,
+  clicks and keys (`Esc` included), so expect to have turned around and
+  fired a shot by the time you are back in it. The same goes for an open menu:
+  a click that lands on one of its entries still reaches the menu.
 - **Window mode with a compositor.** With compositing on (xfwm4's
   **Window Manager Tweaks → Compositor**, or picom) the window is read on its
   own: nothing that overlaps it gets into the picture, parts that hang off the
@@ -204,10 +208,16 @@ selection was cancelled.
   that monitor's frozen frame, with the pointer and the keyboard grabbed for
   as long as it is up. The picture is kept on GetShot's side and only the parts
   that change are redrawn and sent to the server. Each frame is put together
-  out of sight and handed over through the Present extension, which copies it
-  onto the window right after the monitor's refresh, one frame per refresh,
-  so a fast drag does not tear. Servers without Present get the changes drawn
-  straight to the window.
+  out of sight and handed over through the Present extension, one frame per
+  refresh of the monitor. Where the overlay covers the whole screen and
+  nothing sits in between (one monitor, compositing off or the compositor
+  stepping aside for full screen windows) the server swaps frames in whole,
+  which cannot tear. Otherwise it copies them in right after a refresh, and
+  with a compositor running it is the compositor that decides when the
+  screen gets them: if a fast drag tears there, turn on its vertical sync
+  (for xfwm4: `xfconf-query -c xfwm4 -p /general/vblank_mode -s glx`, then
+  `xfwm4 --replace`). Servers without Present get the changes drawn straight
+  to the window.
 - **The clipboard.** On X11 the program that owns the clipboard has to stay
   alive to hand the data out, so after a capture a small `getshot-clip`
   process stays in the background. It exits as soon as you copy something

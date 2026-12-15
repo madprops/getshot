@@ -30,6 +30,7 @@ xcb = [
   dependency('xcb-composite'),
   dependency('xcb-shape'),
   dependency('xcb-present'),
+  dependency('xcb-xinput'),
   dependency('xcb-cursor'),
 ]
 
