@@ -1,14 +1,17 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include <errno.h>
 #include <math.h>
+#include <poll.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ipc.h>
 #include <sys/shm.h>
 #include <time.h>
+#include <xcb/present.h>
 #include <xcb/shm.h>
 #include <xcb/xcb.h>
 #include <xcb/xcb_cursor.h>
+#include <xcb/xfixes.h>
 
 #include "image.h"
 #include "region.h"
@@ -21,10 +24,18 @@
 #define KEYSYM_ESCAPE 0xff1b
 #define KEYSYM_SPACE 0x0020
 
-/* Whatever started us from a keyboard shortcut still holds the keyboard
- * until the key is let go, so the grabs are retried for this long. */
-#define GRAB_TRIES 200
-#define GRAB_PAUSE_NSEC (10 * 1000 * 1000)
+/* The pointer is free unless something else has taken it for itself (an
+ * open menu, a game), which a little patience rarely changes. */
+#define POINTER_TRIES 30
+
+/* Whatever started us from a keyboard shortcut holds the keyboard until the
+ * key is let go, so that one is asked for again and again while the overlay
+ * is already up. */
+#define KEYBOARD_TRIES 300
+#define GRAB_PAUSE_MSEC 10
+
+/* A frame the server never reports as shown is given up on after this. */
+#define PRESENT_STALL_MSEC 100
 
 /* How long a compositing manager is given to paint the overlay away. */
 #define SETTLE_NSEC (50 * 1000 * 1000)
@@ -44,6 +55,13 @@ struct output {
 
 	xcb_window_t win;
 	xcb_gcontext_t gc;
+
+	/* With the Present extension frames are put together here, out of
+	 * sight, and the server copies them to the window between two
+	 * refreshes of the monitor. */
+	xcb_pixmap_t back;
+	bool pending; /* a frame is on its way to the screen */
+	struct timespec presented_at;
 
 	/* What the window shows, kept on our side: the backdrop with the
 	 * ornaments drawn in. Shared with the server when that is possible. */
@@ -65,6 +83,13 @@ struct region {
 	xcb_cursor_t cursor;
 	const char *font;
 	double scale;
+
+	bool vsync; /* frames go through the Present extension */
+	uint8_t present_opcode;
+	uint32_t serial;
+
+	bool keyboard;
+	int keyboard_tries;
 
 	struct output *outputs;
 	int count;
@@ -185,16 +210,55 @@ static void output_draw(struct output *o) {
 		cairo_surface_flush(o->surface);
 	}
 
-	/* Every rectangle arrives finished, so nothing flickers on the way. */
-	for (int i = 0; i < o->drawn.n; i++) {
-		present(o, o->win, o->drawn.r[i]);
-	}
+	xcb_connection_t *conn = rg->conn;
+	xcb_drawable_t target = rg->vsync ? o->back : o->win;
+	xcb_rectangle_t changed[2 * RECTLIST_MAX];
+	int count = 0;
 
-	for (int i = 0; i < now.n; i++) {
-		present(o, o->win, now.r[i]);
+	for (int pass = 0; pass < 2; pass++) {
+		const struct rectlist *list = pass == 0 ? &o->drawn : &now;
+
+		for (int i = 0; i < list->n; i++) {
+			struct rect r = list->r[i];
+
+			present(o, target, r);
+
+			changed[count++] = (xcb_rectangle_t){
+				(int16_t)r.x, (int16_t)r.y, (uint16_t)r.w, (uint16_t)r.h,
+			};
+		}
 	}
 
 	o->drawn = now;
+
+	if (!rg->vsync || count == 0) {
+		/* Straight to the window: every rectangle arrives finished, so
+		 * nothing flickers, but the monitor may catch them half way. */
+		return;
+	}
+
+	/* Hand the whole change over as one frame. The server copies it in
+	 * right after the monitor's next refresh and says when that is done.
+	 * A copy is asked for, never a swap: the pixmap stays ours to draw
+	 * the next frame into. */
+	xcb_xfixes_region_t update = XCB_NONE;
+
+	/* A frame the server has not confirmed may get dropped in favour of
+	 * this one, and what it changed with it. Then everything is sent. */
+	if (!o->pending) {
+		update = xcb_generate_id(conn);
+		xcb_xfixes_create_region(conn, update, (uint32_t)count, changed);
+	}
+
+	xcb_present_pixmap(conn, o->win, o->back, rg->serial++, XCB_NONE, update, 0, 0,
+		XCB_NONE, XCB_NONE, XCB_NONE, XCB_PRESENT_OPTION_COPY, 0, 0, 0, 0, NULL);
+
+	if (update != XCB_NONE) {
+		xcb_xfixes_destroy_region(conn, update);
+	}
+
+	o->pending = true;
+	clock_gettime(CLOCK_MONOTONIC, &o->presented_at);
 }
 
 /* ------------------------------------------------------------------------
@@ -306,7 +370,17 @@ static void output_show(struct output *o) {
 	xcb_create_pixmap(conn, 24, pixmap, o->win, (uint16_t)w, (uint16_t)h);
 	present(o, pixmap, (struct rect){ 0, 0, w, h });
 	xcb_change_window_attributes(conn, o->win, XCB_CW_BACK_PIXMAP, &pixmap);
-	xcb_free_pixmap(conn, pixmap);
+
+	if (rg->vsync) {
+		/* The same pixmap goes on to be where frames are put together. */
+		o->back = pixmap;
+
+		xcb_present_select_input(conn, xcb_generate_id(conn), o->win,
+			XCB_PRESENT_EVENT_MASK_COMPLETE_NOTIFY);
+	}
+	else {
+		xcb_free_pixmap(conn, pixmap);
+	}
 
 	xcb_configure_window(conn, o->win, XCB_CONFIG_WINDOW_STACK_MODE,
 		(uint32_t[]){ XCB_STACK_MODE_ABOVE });
@@ -319,6 +393,10 @@ static void output_finish(struct output *o) {
 
 	if (o->win) {
 		xcb_destroy_window(conn, o->win);
+	}
+
+	if (o->back) {
+		xcb_free_pixmap(conn, o->back);
 	}
 
 	if (o->cr) {
@@ -474,6 +552,24 @@ static void handle_event(struct region *rg, xcb_generic_event_t *event) {
 
 		break;
 	}
+	case XCB_GE_GENERIC: {
+		xcb_ge_generic_event_t *ge = (xcb_ge_generic_event_t *)event;
+
+		if (!rg->vsync || ge->extension != rg->present_opcode ||
+				ge->event_type != XCB_PRESENT_COMPLETE_NOTIFY) {
+			break;
+		}
+
+		xcb_present_complete_notify_event_t *e = (xcb_present_complete_notify_event_t *)event;
+
+		for (int i = 0; i < rg->count; i++) {
+			if (rg->outputs[i].win == e->window) {
+				rg->outputs[i].pending = false;
+			}
+		}
+
+		break;
+	}
 	case XCB_EXPOSE: {
 		xcb_expose_event_t *e = (xcb_expose_event_t *)event;
 
@@ -488,7 +584,15 @@ static void handle_event(struct region *rg, xcb_generic_event_t *event) {
 			int x1 = clampi(e->x + e->width, 0, o->geo.w);
 			int y1 = clampi(e->y + e->height, 0, o->geo.h);
 
-			if (x1 > x0 && y1 > y0) {
+			if (x1 <= x0 || y1 <= y0) {
+				continue;
+			}
+
+			if (o->back) {
+				xcb_copy_area(rg->conn, o->back, o->win, o->gc, (int16_t)x0, (int16_t)y0,
+					(int16_t)x0, (int16_t)y0, (uint16_t)(x1 - x0), (uint16_t)(y1 - y0));
+			}
+			else {
 				present(o, o->win, (struct rect){ x0, y0, x1 - x0, y1 - y0 });
 			}
 		}
@@ -551,37 +655,26 @@ static void load_cursor(struct region *rg) {
 	}
 }
 
-/* The pointer is needed; the keyboard only serves Escape and Space, and a
- * right click cancels just as well. */
-static bool grab_input(struct region *rg) {
-	bool pointer = false, keyboard = false;
-
-	for (int i = 0; i < GRAB_TRIES && !(pointer && keyboard); i++) {
+static bool grab_pointer(struct region *rg) {
+	for (int i = 0; i < POINTER_TRIES; i++) {
 		if (i > 0) {
-			nanosleep(&(struct timespec){ .tv_nsec = GRAB_PAUSE_NSEC }, NULL);
+			nanosleep(&(struct timespec){ .tv_nsec = GRAB_PAUSE_MSEC * 1000000L }, NULL);
 		}
 
-		if (!pointer) {
-			xcb_grab_pointer_reply_t *reply = xcb_grab_pointer_reply(rg->conn,
-				xcb_grab_pointer(rg->conn, 0, rg->screen->root,
-					XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE |
-						XCB_EVENT_MASK_POINTER_MOTION,
-					XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC, XCB_WINDOW_NONE,
-					rg->cursor, XCB_CURRENT_TIME),
-				NULL);
+		xcb_grab_pointer_reply_t *reply = xcb_grab_pointer_reply(rg->conn,
+			xcb_grab_pointer(rg->conn, 0, rg->screen->root,
+				XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE |
+					XCB_EVENT_MASK_POINTER_MOTION,
+				XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC, XCB_WINDOW_NONE,
+				rg->cursor, XCB_CURRENT_TIME),
+			NULL);
 
-			pointer = reply && reply->status == XCB_GRAB_STATUS_SUCCESS;
-			free(reply);
-		}
+		bool ok = reply && reply->status == XCB_GRAB_STATUS_SUCCESS;
 
-		if (!keyboard) {
-			xcb_grab_keyboard_reply_t *reply = xcb_grab_keyboard_reply(rg->conn,
-				xcb_grab_keyboard(rg->conn, 0, rg->screen->root, XCB_CURRENT_TIME,
-					XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC),
-				NULL);
+		free(reply);
 
-			keyboard = reply && reply->status == XCB_GRAB_STATUS_SUCCESS;
-			free(reply);
+		if (ok) {
+			return true;
 		}
 
 		if (xcb_connection_has_error(rg->conn)) {
@@ -589,7 +682,75 @@ static bool grab_input(struct region *rg) {
 		}
 	}
 
-	return pointer;
+	return false;
+}
+
+/* The keyboard only serves Escape and Space, and a right click cancels just
+ * as well, so the overlay does not wait for it. */
+static bool grab_keyboard(struct region *rg) {
+	xcb_grab_keyboard_reply_t *reply = xcb_grab_keyboard_reply(rg->conn,
+		xcb_grab_keyboard(rg->conn, 0, rg->screen->root, XCB_CURRENT_TIME,
+			XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC),
+		NULL);
+
+	bool ok = reply && reply->status == XCB_GRAB_STATUS_SUCCESS;
+
+	free(reply);
+	return ok;
+}
+
+/* Frames that land between two refreshes of the monitor need the Present
+ * extension, and XFixes to say which part of the window changed. */
+static void setup_present(struct region *rg) {
+	const xcb_query_extension_reply_t *ext = xcb_get_extension_data(rg->conn, &xcb_present_id);
+
+	if (!ext || !ext->present || !x11_xfixes()) {
+		return;
+	}
+
+	xcb_present_query_version_reply_t *version = xcb_present_query_version_reply(rg->conn,
+		xcb_present_query_version(rg->conn, 1, 0), NULL);
+
+	if (version) {
+		rg->vsync = true;
+		rg->present_opcode = ext->major_opcode;
+		free(version);
+	}
+}
+
+static long elapsed_msec(const struct timespec *since) {
+	struct timespec now;
+
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (long)(now.tv_sec - since->tv_sec) * 1000 + (now.tv_nsec - since->tv_nsec) / 1000000;
+}
+
+/* The next event, waiting for it no longer than timeout milliseconds
+ * (forever when that is negative). */
+static xcb_generic_event_t *next_event(struct region *rg, int timeout, bool *lost) {
+	xcb_generic_event_t *event = xcb_poll_for_event(rg->conn);
+
+	if (!event && !xcb_connection_has_error(rg->conn)) {
+		/* Waiting does not send what is still queued on our side, and the
+		 * frame just drawn is exactly that. */
+		xcb_flush(rg->conn);
+
+		if (timeout < 0) {
+			event = xcb_wait_for_event(rg->conn);
+		}
+		else {
+			struct pollfd pfd = { .fd = xcb_get_file_descriptor(rg->conn), .events = POLLIN };
+
+			poll(&pfd, 1, timeout);
+			event = xcb_poll_for_event(rg->conn);
+		}
+	}
+
+	if (!event && xcb_connection_has_error(rg->conn)) {
+		*lost = true;
+	}
+
+	return event;
 }
 
 /* The overlay draws 8-bit XRGB. That is the screen's own format nearly
@@ -704,18 +865,24 @@ enum region_result region_select(bool cursor, const char *font, double scale,
 
 	read_keymap(&rg);
 	load_cursor(&rg);
+	setup_present(&rg);
+
+	/* Before anything is shown: when the pointer cannot be had there is
+	 * nothing to select with, and the screen is better left alone. */
+	grabbed = grab_pointer(&rg);
+
+	if (!grabbed) {
+		complain("could not take hold of the pointer. Something else is holding it: an open "
+			"menu, or a game. The window and monitor modes work without it.");
+
+		goto out;
+	}
 
 	for (int i = 0; i < rg.count; i++) {
 		output_show(&rg.outputs[i]);
 	}
 
-	xcb_flush(rg.conn);
-	grabbed = grab_input(&rg);
-
-	if (!grabbed) {
-		complain("could not take hold of the pointer. Something else has it, an open menu perhaps.");
-		goto out;
-	}
+	rg.keyboard_tries = KEYBOARD_TRIES;
 
 	xcb_query_pointer_reply_t *pointer = xcb_query_pointer_reply(rg.conn,
 		xcb_query_pointer(rg.conn, rg.screen->root), NULL);
@@ -725,28 +892,48 @@ enum region_result region_select(bool cursor, const char *font, double scale,
 		free(pointer);
 	}
 
-	while (!rg.done) {
+	bool lost = false;
+
+	while (!rg.done && !lost) {
+		int timeout = -1;
+
+		if (!rg.keyboard && rg.keyboard_tries > 0) {
+			rg.keyboard_tries--;
+			rg.keyboard = grab_keyboard(&rg);
+			timeout = GRAB_PAUSE_MSEC;
+		}
+
 		for (int i = 0; i < rg.count; i++) {
-			if (rg.outputs[i].dirty) {
-				output_draw(&rg.outputs[i]);
+			struct output *o = &rg.outputs[i];
+
+			if (!o->dirty) {
+				continue;
 			}
+
+			/* One frame at a time: the next is drawn when the server says
+			 * the last one is on screen. The pointer motion that piles up
+			 * meanwhile ends up in a single frame. */
+			if (o->pending && elapsed_msec(&o->presented_at) < PRESENT_STALL_MSEC) {
+				timeout = timeout < 0 ? PRESENT_STALL_MSEC : timeout;
+				continue;
+			}
+
+			output_draw(o);
 		}
 
-		/* Waiting for the server to catch up keeps us from drawing frames
-		 * faster than it shows them; the pointer motion that piles up
-		 * meanwhile is handled in one go below. */
-		free(xcb_get_input_focus_reply(rg.conn, xcb_get_input_focus(rg.conn), NULL));
-
-		xcb_generic_event_t *event = xcb_wait_for_event(rg.conn);
-
-		if (!event) {
-			break;
+		if (!rg.vsync) {
+			/* Without Present, waiting for the server to catch up is what
+			 * keeps us from drawing faster than it can show. */
+			free(xcb_get_input_focus_reply(rg.conn, xcb_get_input_focus(rg.conn), NULL));
 		}
 
-		do {
+		xcb_generic_event_t *event = next_event(&rg, timeout, &lost);
+
+		while (event) {
 			handle_event(&rg, event);
 			free(event);
-		} while (!rg.done && (event = xcb_poll_for_event(rg.conn)));
+			event = rg.done ? NULL : xcb_poll_for_event(rg.conn);
+		}
 	}
 
 	if (!rg.done) {

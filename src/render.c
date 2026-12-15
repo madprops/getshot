@@ -6,12 +6,17 @@
 
 #include "render.h"
 
-/* The palette: bone for linework, dried blood for the jewels, ink for
+/* The palette: bone for linework, dried blood for the thorns, ink for
  * anything that has to sit behind them. */
 #define BONE 0.905, 0.855, 0.745
 #define BLOOD 0.70, 0.06, 0.14
-#define EMBER 0.93, 0.30, 0.28
 #define INK 0.035, 0.028, 0.045
+
+/* The size tab keeps to itself: flat, dark and warm. */
+#define TAB_TOP 0.157, 0.157, 0.157
+#define TAB_BOTTOM 0.114, 0.125, 0.129
+#define TAB_BORDER 0.314, 0.286, 0.271
+#define TAB_TEXT 0.922, 0.859, 0.698
 
 /* ------------------------------------------------------------------------
  * Backdrop
@@ -86,29 +91,6 @@ static void lozenge(cairo_t *cr, double cx, double cy, double rx, double ry) {
 	cairo_close_path(cr);
 }
 
-/* A small blood-red gem with a bone rim. */
-static void jewel(cairo_t *cr, const struct render_state *s, double cx, double cy, double r) {
-	double lw = line_width(s);
-
-	lozenge(cr, cx, cy, r + lw, r + lw);
-	cairo_set_source_rgba(cr, INK, 0.75);
-	cairo_fill(cr);
-
-	lozenge(cr, cx, cy, r, r);
-	cairo_set_source_rgb(cr, BLOOD);
-	cairo_fill_preserve(cr);
-	cairo_set_source_rgb(cr, BONE);
-	cairo_set_line_width(cr, lw);
-	cairo_stroke(cr);
-
-	/* A glint on the upper left facet. */
-	cairo_move_to(cr, cx - r * 0.45, cy - r * 0.05);
-	cairo_line_to(cr, cx - r * 0.05, cy - r * 0.45);
-	cairo_set_source_rgba(cr, EMBER, 0.9);
-	cairo_set_line_width(cr, lw);
-	cairo_stroke(cr);
-}
-
 static void add_rect(struct rectlist *list, const struct render_state *s,
 		double x, double y, double w, double h) {
 	int x0 = clampi((int)floor(x), 0, s->width);
@@ -135,155 +117,10 @@ static void set_font(cairo_t *cr, const struct render_state *s, double size) {
 	cairo_set_font_options(cr, opts);
 	cairo_font_options_destroy(opts);
 
-	cairo_select_font_face(cr, s->font ? s->font : "serif",
+	cairo_select_font_face(cr, s->font ? s->font : "monospace",
 		CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
 
 	cairo_set_font_size(cr, size);
-}
-
-static int utf8_len(unsigned char c) {
-	if (c < 0x80) {
-		return 1;
-	}
-
-	if ((c & 0xe0) == 0xc0) {
-		return 2;
-	}
-
-	if ((c & 0xf0) == 0xe0) {
-		return 3;
-	}
-
-	return 4;
-}
-
-/* Measures, and optionally draws, text with extra space between the
- * letters. Returns the width without the trailing gap. */
-static double tracked_text(cairo_t *cr, const char *text, double tracking,
-		bool draw, double x, double y) {
-	double w = 0.0;
-	bool any = false;
-
-	while (*text) {
-		char glyph[8] = {0};
-		int n = utf8_len((unsigned char)*text);
-
-		for (int i = 0; i < n && text[i]; i++) {
-			glyph[i] = text[i];
-		}
-
-		cairo_text_extents_t ext;
-		cairo_text_extents(cr, glyph, &ext);
-
-		if (draw) {
-			cairo_move_to(cr, x + w, y);
-			cairo_show_text(cr, glyph);
-		}
-
-		w += ext.x_advance + tracking;
-		text += strlen(glyph);
-		any = true;
-	}
-
-	return any ? w - tracking : 0.0;
-}
-
-/* ------------------------------------------------------------------------
- * Plaques: the pointed dark tablets that carry text
- * --------------------------------------------------------------------- */
-
-struct plaque {
-	double x, y, w, h; /* outer box, tips included */
-	double size, tracking, gap, pad, tip;
-	double widths[4];
-	int count;
-};
-
-static struct plaque plaque_measure(cairo_t *cr, const struct render_state *s,
-		const char *const *parts, int count, double size, double tracking) {
-	double u = s->scale;
-	struct plaque p = {
-		.size = size * u,
-		.tracking = tracking * u,
-		.gap = 24.0 * u,
-		.pad = 9.0 * u,
-		.count = count > 4 ? 4 : count,
-	};
-
-	set_font(cr, s, p.size);
-
-	double content = 0.0;
-
-	for (int i = 0; i < p.count; i++) {
-		p.widths[i] = tracked_text(cr, parts[i], p.tracking, false, 0, 0);
-		content += p.widths[i];
-	}
-
-	content += p.gap * (p.count - 1);
-	p.h = floor(p.size * 2.1);
-	p.tip = floor(p.h * 0.5);
-	p.w = ceil(content + 2.0 * (p.pad + p.tip));
-	return p;
-}
-
-static void plaque_path(cairo_t *cr, const struct plaque *p, double inset) {
-	double x0 = p->x + inset * 1.6, x1 = p->x + p->w - inset * 1.6;
-	double y0 = p->y + inset, y1 = p->y + p->h - inset;
-	double ym = p->y + p->h * 0.5;
-	double tip = p->tip - inset * 0.6;
-
-	cairo_move_to(cr, x0 + tip, y0);
-	cairo_line_to(cr, x1 - tip, y0);
-	cairo_line_to(cr, x1, ym);
-	cairo_line_to(cr, x1 - tip, y1);
-	cairo_line_to(cr, x0 + tip, y1);
-	cairo_line_to(cr, x0, ym);
-	cairo_close_path(cr);
-}
-
-static void plaque_draw(cairo_t *cr, const struct render_state *s,
-		const struct plaque *p, const char *const *parts) {
-	double u = s->scale, lw = line_width(s);
-	double ym = p->y + p->h * 0.5;
-
-	plaque_path(cr, p, 0.5 * lw);
-	cairo_set_source_rgba(cr, INK, 0.90);
-	cairo_fill_preserve(cr);
-	cairo_set_source_rgba(cr, BONE, 0.85);
-	cairo_set_line_width(cr, lw);
-	cairo_stroke(cr);
-
-	plaque_path(cr, p, 0.5 * lw + 3.0 * u);
-	cairo_set_source_rgba(cr, BONE, 0.22);
-	cairo_set_line_width(cr, lw);
-	cairo_stroke(cr);
-
-	jewel(cr, s, p->x + 0.5 * lw, ym, 3.2 * u);
-	jewel(cr, s, p->x + p->w - 0.5 * lw, ym, 3.2 * u);
-
-	set_font(cr, s, p->size);
-
-	double x = p->x + p->tip + p->pad;
-	double baseline = ym + p->size * 0.36;
-
-	for (int i = 0; i < p->count; i++) {
-		cairo_set_source_rgb(cr, BONE);
-		tracked_text(cr, parts[i], p->tracking, true, x, baseline);
-		x += p->widths[i];
-
-		if (i + 1 < p->count) {
-			lozenge(cr, x + p->gap * 0.5, ym, 2.6 * u, 2.6 * u);
-			cairo_set_source_rgb(cr, BLOOD);
-			cairo_fill(cr);
-			x += p->gap;
-		}
-	}
-}
-
-static void plaque_bounds(struct rectlist *list, const struct render_state *s,
-		const struct plaque *p) {
-	double m = 6.0 * s->scale + 2.0;
-	add_rect(list, s, p->x - m, p->y - m, p->w + 2.0 * m, p->h + 2.0 * m);
 }
 
 /* ------------------------------------------------------------------------
@@ -343,45 +180,85 @@ static void hover_bounds(const struct render_state *s, struct rectlist *out) {
 }
 
 /* ------------------------------------------------------------------------
- * Selection: the frame, its studs, and the size plaque
+ * Selection: the frame, its studs, and the size tab
  * --------------------------------------------------------------------- */
 
 static double frame_margin(const struct render_state *s) {
 	return 6.0 * s->scale + 4.0;
 }
 
-static struct plaque size_plaque(cairo_t *cr, const struct render_state *s, char *text, size_t len) {
+/* The size tab: a flat dark label sitting on the top left corner of the
+ * frame, the way a Haiku window carries its title. */
+struct tab {
+	double x, y, w, h;
+	double size, pad, baseline;
+};
+
+static struct tab size_tab(cairo_t *cr, const struct render_state *s, char *text, size_t len) {
 	snprintf(text, len, "%d \303\227 %d", s->sel.w, s->sel.h);
 
-	const char *parts[] = { text };
-	struct plaque p = plaque_measure(cr, s, parts, 1, 12.5, 1.4);
-	double u = s->scale, room = 13.0 * u;
+	double u = s->scale, lw = line_width(s);
+	struct tab t = {
+		.size = floor(13.0 * u),
+		.pad = floor(5.0 * u),
+		.h = floor(22.0 * u),
+	};
 
-	/* Above the top left corner, its left tip in line with the frame. When
-	 * the selection starts too close to the top of the screen for that, it
-	 * goes just inside the same corner instead. */
-	p.x = s->sel.x - line_width(s);
-	p.y = s->sel.y - room - p.h;
+	set_font(cr, s, t.size);
 
-	if (p.y < 6.0 * u) {
-		p.x = s->sel.x + room;
-		p.y = s->sel.y + room;
+	cairo_text_extents_t text_ext;
+	cairo_font_extents_t font_ext;
+
+	cairo_text_extents(cr, text, &text_ext);
+	cairo_font_extents(cr, &font_ext);
+
+	t.w = ceil(text_ext.x_advance) + 2.0 * t.pad + 2.0 * lw;
+
+	/* Standing on the frame, flush with its left edge. When the selection
+	 * starts too close to the top of the screen for that, the tab hangs
+	 * inside the same corner instead. */
+	t.x = s->sel.x - lw;
+	t.y = s->sel.y - lw - t.h;
+
+	if (t.y < 0) {
+		t.y = s->sel.y - lw;
 	}
 
-	double max_x = s->width - p.w - 8.0 * u;
-
-	if (p.x > max_x) {
-		p.x = max_x;
+	if (t.x > s->width - t.w) {
+		t.x = s->width - t.w;
 	}
 
-	if (p.x < 8.0 * u) {
-		p.x = 8.0 * u;
+	if (t.x < 0) {
+		t.x = 0;
 	}
 
-	p.x = floor(p.x);
-	p.y = floor(p.y);
-	return p;
+	t.baseline = floor(t.y + (t.h + font_ext.ascent - font_ext.descent) * 0.5);
+	return t;
 }
+
+static void tab_draw(cairo_t *cr, const struct render_state *s, const struct tab *t,
+		const char *text) {
+	double lw = line_width(s);
+	cairo_pattern_t *fill = cairo_pattern_create_linear(0, t->y, 0, t->y + t->h);
+
+	cairo_pattern_add_color_stop_rgb(fill, 0.0, TAB_TOP);
+	cairo_pattern_add_color_stop_rgb(fill, 1.0, TAB_BOTTOM);
+	cairo_rectangle(cr, t->x, t->y, t->w, t->h);
+	cairo_set_source(cr, fill);
+	cairo_fill(cr);
+	cairo_pattern_destroy(fill);
+
+	cairo_rectangle(cr, t->x + lw * 0.5, t->y + lw * 0.5, t->w - lw, t->h - lw);
+	cairo_set_source_rgb(cr, TAB_BORDER);
+	cairo_set_line_width(cr, lw);
+	cairo_stroke(cr);
+
+	set_font(cr, s, t->size);
+	cairo_set_source_rgb(cr, TAB_TEXT);
+	cairo_move_to(cr, t->x + lw + t->pad, t->baseline);
+	cairo_show_text(cr, text);
+}
+
 
 static void selection_draw(cairo_t *cr, const struct render_state *s) {
 	double u = s->scale, lw = line_width(s);
@@ -445,9 +322,8 @@ static void selection_draw(cairo_t *cr, const struct render_state *s) {
 	}
 
 	char text[64];
-	struct plaque p = size_plaque(cr, s, text, sizeof(text));
-	const char *parts[] = { text };
-	plaque_draw(cr, s, &p, parts);
+	struct tab t = size_tab(cr, s, text, sizeof(text));
+	tab_draw(cr, s, &t, text);
 }
 
 static void selection_bounds(cairo_t *cr, const struct render_state *s, struct rectlist *out) {
@@ -461,8 +337,8 @@ static void selection_bounds(cairo_t *cr, const struct render_state *s, struct r
 	add_rect(out, s, x + w - 1, 0, lw + 2, s->height);
 
 	char text[64];
-	struct plaque p = size_plaque(cr, s, text, sizeof(text));
-	plaque_bounds(out, s, &p);
+	struct tab t = size_tab(cr, s, text, sizeof(text));
+	add_rect(out, s, t.x - 1, t.y - 1, t.w + 2, t.h + 2);
 }
 
 /* ------------------------------------------------------------------------

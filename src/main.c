@@ -69,7 +69,7 @@ static void usage(FILE *out) {
 		"  -w, --wait SECONDS   Wait before capturing\n"
 		"      --shadow         Window mode: include the window's shadow\n"
 		"      --no-decoration  Window mode: leave out the title bar and borders\n"
-		"      --font FAMILY    Region mode: font of the overlay (default: serif)\n"
+		"      --font FAMILY    Region mode: font of the size label (default: monospace)\n"
 		"      --scale FACTOR   Region mode: size of the overlay (default: Xft.dpi / 96)\n"
 		"  -h, --help           Show this help\n"
 		"  -V, --version        Show the version\n"

@@ -25,8 +25,8 @@ active (the desktop has the focus, say) it is the one the pointer is on.
 
 The only mode with an interface. The screen freezes and sinks into a cold,
 drained dark; whatever you drag over is lit back up in full colour inside a
-thin bone-white frame. A plaque above its top left corner shows the size in
-pixels.
+thin bone-white frame. A small tab standing on its top left corner shows the
+size in pixels.
 
 | Input | Effect |
 | --- | --- |
@@ -75,8 +75,8 @@ nix profile install .
 
 ## Installing anywhere else
 
-GetShot needs `libxcb` with its `shm`, `randr`, `xfixes`, `composite` and
-`shape` parts, `xcb-util-cursor`, `cairo` and `libpng`, and is built with
+GetShot needs `libxcb` with its `shm`, `randr`, `xfixes`, `composite`,
+`shape` and `present` parts, `xcb-util-cursor`, `cairo` and `libpng`, and is built with
 Meson. On Debian and its relatives every one of those xcb parts is a separate
 `-dev` package, and Meson stops at the first one that is missing, so install
 the whole list in one go:
@@ -85,7 +85,8 @@ the whole list in one go:
 # Debian, Ubuntu, Mint, Xubuntu:
 sudo apt install build-essential meson ninja-build pkg-config libxcb1-dev \
   libxcb-shm0-dev libxcb-randr0-dev libxcb-xfixes0-dev libxcb-composite0-dev \
-  libxcb-shape0-dev libxcb-cursor-dev libcairo2-dev libpng-dev
+  libxcb-shape0-dev libxcb-present-dev libxcb-cursor-dev libcairo2-dev \
+  libpng-dev
 
 meson setup build
 ninja -C build
@@ -143,7 +144,7 @@ getshot <mode> [options]
   -w, --wait SECONDS   Wait before capturing
       --shadow         Window mode: include the window's shadow
       --no-decoration  Window mode: leave out the title bar and borders
-      --font FAMILY    Region mode: font of the overlay (default: serif)
+      --font FAMILY    Region mode: font of the size label (default: monospace)
       --scale FACTOR   Region mode: size of the overlay (default: Xft.dpi / 96)
 ```
 
@@ -171,10 +172,14 @@ selection was cancelled.
 ## Things X11 decides
 
 - **Open menus.** While a menu is open it holds the pointer and the keyboard,
-  so keyboard shortcuts do not fire, and region mode cannot take the pointer
-  (it gives up after two seconds and says so). To capture a menu, start one of
-  the other modes with a delay and open the menu meanwhile:
-  `getshot window --wait 3`.
+  so keyboard shortcuts do not fire, and region mode cannot take the pointer.
+  To capture a menu, start one of the other modes with a delay and open the
+  menu meanwhile: `getshot window --wait 3`.
+- **Games.** A game that keeps the mouse to itself (Quake 3, most first
+  person shooters) leaves region mode nothing to select with. It notices
+  before showing anything and exits with status `1`, leaving the screen
+  alone. `getshot window` and `getshot monitor` need no pointer and work
+  there.
 - **Window mode with a compositor.** With compositing on (xfwm4's
   **Window Manager Tweaks → Compositor**, or picom) the window is read on its
   own: nothing that overlaps it gets into the picture, parts that hang off the
@@ -196,9 +201,12 @@ selection was cancelled.
 - **Monitors** come from RandR 1.5. Mirrored outputs count once.
 - **The region overlay** is one override-redirect window per monitor showing
   that monitor's frozen frame, with the pointer and the keyboard grabbed for
-  as long as it is up. The picture is kept on GetShot's side; only the parts
-  that change are redrawn and sent to the server, each one already finished,
-  so nothing flickers whether a compositor is running or not.
+  as long as it is up. The picture is kept on GetShot's side and only the parts
+  that change are redrawn and sent to the server. Each frame is put together
+  out of sight and handed over through the Present extension, which copies it
+  onto the window right after the monitor's refresh, one frame per refresh,
+  so a fast drag does not tear. Servers without Present get the changes drawn
+  straight to the window.
 - **The clipboard.** On X11 the program that owns the clipboard has to stay
   alive to hand the data out, so after a capture a small `getshot-clip`
   process stays in the background. It exits as soon as you copy something

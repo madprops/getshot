@@ -28,6 +28,9 @@ bool x11_has_shm(void);
  * screen. */
 bool x11_compositing(void);
 
+/* Whether XFixes (the pointer's picture, regions) can be used. */
+bool x11_xfixes(void);
+
 /* Bits per pixel the server uses for a depth, 0 when it has no such depth. */
 int x11_bits_per_pixel(int depth);
 bool x11_msb_first(void);

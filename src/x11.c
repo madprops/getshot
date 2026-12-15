@@ -281,18 +281,24 @@ static struct image *grab(xcb_drawable_t drawable, xcb_visualid_t visual_id,
 	return img;
 }
 
+bool x11_xfixes(void) {
+	if (!xfixes_ready && has_extension(&xcb_xfixes_id)) {
+		/* The extension stays shut until it has been told a version. */
+		xcb_xfixes_query_version_reply_t *version = xcb_xfixes_query_version_reply(conn,
+			xcb_xfixes_query_version(conn, 4, 0), NULL);
+
+		xfixes_ready = version != NULL;
+		free(version);
+	}
+
+	return xfixes_ready;
+}
+
 /* Paints the mouse pointer into an image whose top left corner sits at
  * ox, oy on the screen. */
 static void draw_cursor(struct image *img, int ox, int oy) {
-	if (!xfixes_ready) {
-		if (!has_extension(&xcb_xfixes_id)) {
-			return;
-		}
-
-		free(xcb_xfixes_query_version_reply(conn,
-			xcb_xfixes_query_version(conn, 4, 0), NULL));
-
-		xfixes_ready = true;
+	if (!x11_xfixes()) {
+		return;
 	}
 
 	xcb_xfixes_get_cursor_image_reply_t *reply = xcb_xfixes_get_cursor_image_reply(conn,

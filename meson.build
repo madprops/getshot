@@ -29,6 +29,7 @@ xcb = [
   dependency('xcb-xfixes'),
   dependency('xcb-composite'),
   dependency('xcb-shape'),
+  dependency('xcb-present'),
   dependency('xcb-cursor'),
 ]
 
